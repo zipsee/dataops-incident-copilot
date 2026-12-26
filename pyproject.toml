@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "dataops-incident-copilot"
 version = "0.1.0"
-description = "Production AI DataOps & Lakehouse Observability Platform"
+description = "Data pipeline with quality checks and a read-only triage agent"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -24,6 +24,7 @@ packages = ["src/dataops_copilot"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["src"]
 addopts = "-ra -q"
 
 [tool.ruff]

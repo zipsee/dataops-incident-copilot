@@ -10,7 +10,7 @@ logs:
 	docker compose logs -f
 
 test:
-	PYTHONPATH=src python3 -m unittest discover -s tests/unit -v
+	PYTHONPATH=src python3 -m pytest
 
 lint:
 	ruff check .
