@@ -1,38 +1,62 @@
 # dataops-incident-copilot
 
-Production-grade **AI DataOps & Lakehouse Observability Platform** built incrementally to combine real-world Data Engineering (ingestion, lakehouse layers, dbt, Dagster, data quality) with grounded AI Engineering (hybrid RAG, `pgvector`, controlled tool-calling agents, evaluation).
+When a pipeline breaks at 2am, the first twenty minutes go to the same questions: which
+table is stale, what changed upstream, and has this happened before. The answers are
+usually sitting in dbt artifacts, run logs and old postmortems. This project is my
+attempt to wire those sources into one place and put a read-only agent in front of them
+that can do the first pass of triage.
 
-## Architecture Overview
+It's early. Right now it's the foundation: config, local infra, health checks and CI.
+The pipeline and the agent come next, in that order, because an agent with nothing real
+to look at is just a demo.
 
-1. **Ingestion & Raw Lake:** Live public APIs and streaming events landed into S3-compatible object storage (MinIO locally, S3 on AWS) as immutable raw files.
-2. **Warehouse & Transformations:** PostgreSQL 16 (`pgvector` enabled) with dbt Core models (`raw -> staging -> intermediate -> marts`) and Dagster asset orchestration.
-3. **Data Quality & Observability:** Freshness, volume, schema drift, and null-rate checks producing structured incident records.
-4. **Hybrid RAG & Multi-Agent Triage:** Chunked runbooks, dbt artifacts, and postmortems indexed with both dense vectors (`pgvector`) and lexical search (`tsvector`) merged via Reciprocal Rank Fusion (RRF), queried by read-only tool-calling agents.
+## Where it's headed
 
-See [`docs/architecture.md`](docs/architecture.md) and [`docs/adr/001-tech-stack.md`](docs/adr/001-tech-stack.md) for full details.
+```mermaid
+flowchart LR
+    APIS[Public APIs] --> RAW[(MinIO / S3 raw)]
+    RAW --> PG[(Postgres 16 + pgvector)]
+    PG --> DBT[dbt staging → marts]
+    DBT --> DQ[Freshness, volume,<br/>schema and null checks]
+    DQ --> INC[Incident records]
+    DOCS[Runbooks, dbt docs,<br/>postmortems] --> IDX[Hybrid index<br/>pgvector + tsvector]
+    INC --> AGT[Read-only triage agent]
+    IDX --> AGT
+    DAG[Dagster] -.orchestrates.-> RAW
+    DAG -.-> DBT
+```
 
-## Quick Start (Local)
+I picked Postgres with pgvector over a separate vector database because one engine is
+less to run on a laptop, and hybrid search (lexical + vector, merged with reciprocal
+rank fusion) is a single SQL query there. The tradeoffs are written up in
+[docs/adr/001-tech-stack.md](docs/adr/001-tech-stack.md).
+
+## What exists today
+
+- `config.py`: typed settings with Pydantic. It fails at startup on a bad DSN or a
+  missing key instead of halfway through a job, and secrets are masked if settings get
+  logged.
+- `infra/health.py`: TCP/HTTP probes with capped exponential backoff, so `make up`
+  followed by tests doesn't race the containers.
+- `docker-compose.yml`: Postgres with pgvector, MinIO, and a one-shot container that
+  creates the `dataops-raw` and `dataops-quarantine` buckets.
+- 14 unit tests, ruff and mypy (strict) in GitHub Actions.
+
+## Running it
 
 ```bash
 cp .env.example .env
-python3.11 -m venv .venv
-source .venv/bin/activate
+python3.11 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
-
-# Run local checks
-make test
+make check     # ruff, mypy, pytest
+make up        # needs Docker
 ```
 
-When Docker is available locally:
+## Notes
 
-```bash
-make up
-```
+The LLM layer is provider-agnostic on purpose (`none`, `bedrock`, `openai`, `gemini`,
+`ollama`). Bedrock doesn't need an API key since it authenticates through IAM, and the
+config validation knows that. With `LLM_PROVIDER=none` everything runs with no key at
+all, which keeps CI free.
 
-This starts PostgreSQL 16 (`pgvector`) on `:5432` and MinIO on `:9000` (console `:9001`), creating `dataops-raw` and `dataops-quarantine` buckets automatically.
-
-## Progress Log
-
-Tracked daily in [`docs/DEVLOG.md`](docs/DEVLOG.md).
-
-- **Day 1 (2026-12-17):** `src/` package layout, fail-fast typed `Settings`, Docker stack (`postgres+pgvector`, `minio`), retry/backoff healthchecks, GitHub Actions CI, architecture docs, and ADR-001.
+Progress is logged day by day in [docs/DEVLOG.md](docs/DEVLOG.md).
